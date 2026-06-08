@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RunTrack">
+<meta name="theme-color" content="#0a0c0b">
+<meta name="description" content="App de monitoramento de corrida com Garmin via Bluetooth">
+<title>RunTrack</title>
+
+<!-- PWA manifest inline via blob (sem servidor separado) -->
+<script>
+(function(){
+  const manifest = {
+    name: "RunTrack",
+    short_name: "RunTrack",
+    description: "Monitoramento de corrida com Garmin BLE",
+    start_url: "./",
+    display: "standalone",
+    background_color: "#0a0c0b",
+    theme_color: "#0a0c0b",
+    icons: [{
+      src: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' fill='%230a0c0b' rx='40'/><text y='130' x='40' font-size='110' font-family='sans-serif'>🏃</text></svg>",
+      sizes: "192x192", type: "image/svg+xml"
+    }]
+  };
+  const blob = new Blob([JSON.stringify(manifest)], {type:'application/json'});
+  const url  = URL.createObjectURL(blob);
+  const link = document.createElement('link');
+  link.rel = 'manifest'; link.href = url;
+  document.currentScript.after(link);
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,500;1,9..40,300&display=swap" rel="stylesheet">
+<style>
+/* ── Reset & tokens ─────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg:        #0a0c0b;
+  --surface:   #111410;
+  --card:      #181c17;
+  --border:    rgba(255,255,255,.07);
+  --green:     #39e07a;
+  --green-dim: #1a6636;
+  --amber:     #f5c842;
+  --red:       #f04040;
+  --text:      #e8ede9;
+  --muted:     #7a8878;
+  --mono:      'Space Mono', monospace;
+  --sans:      'DM Sans', sans-serif;
+  --r:         14px;
+  --r-lg:      22px;
+}
+
+html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: var(--sans); }
+
+/* ── App shell ──────────────────────────────────────────────── */
+#app { display: flex; flex-direction: column; height: 100vh; max-width: 430px; margin: 0 auto; position: relative; }
+
+/* ── Nav bar ────────────────────────────────────────────────── */
+nav {
+  display: flex; justify-content: space-around;
+  background: var(--surface); border-top: 1px solid var(--border);
+  padding: 10px 0 16px; flex-shrink: 0;
+  order: 2;
+}
+.nav-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  background: none; border: none; cursor: pointer; color: var(--muted);
+  font-family: var(--sans); font-size: 10px; font-weight: 500;
+  letter-spacing: .05em; text-transform: uppercase;
+  transition: color .2s;
+  -webkit-tap-highlight-color: transparent;
+}
+.nav-btn svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.nav-btn.active { color: var(--green); }
+
+/* ── Screens ────────────────────────────────────────────────── */
+#screens { flex: 1; overflow: hidden; order: 1; position: relative; }
+.screen { position: absolute; inset: 0; overflow-y: auto; display: none; flex-direction: column; }
+.screen.active { display: flex; }
+
+/* ── HOME screen ─────────────────────────────────────────── */
+#screen-home { gap: 0; }
+
+.home-header {
+  padding: 48px 20px 28px;
+  background: linear-gradient(180deg, #0f1a12 0%, var(--bg) 100%);
+  flex-shrink: 0;
+}
+.home-header .greeting { font-size: 13px; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 4px; }
+.home-header h1 { font-size: 28px; font-weight: 300; letter-spacing: -.02em; }
+.home-header h1 span { color: var(--green); }
+
+.week-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 8px; margin-top: 20px;
+}
+.wstat {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r); padding: 14px 12px;
+}
+.wstat .val { font-family: var(--mono); font-size: 20px; font-weight: 700; color: var(--green); }
+.wstat .lbl { font-size: 10px; color: var(--muted); margin-top: 4px; text-transform: uppercase; letter-spacing: .06em; }
+
+.home-body { padding: 0 20px 20px; display: flex; flex-direction: column; gap: 16px; flex: 1; }
+
+.section-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; margin-bottom: 6px; }
+
+/* Device card */
+.device-card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-lg); padding: 16px;
+  display: flex; align-items: center; gap: 14px;
+}
+.device-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex-shrink: 0; transition: background .4s; }
+.device-dot.connected { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.device-info { flex: 1; }
+.device-name { font-size: 14px; font-weight: 500; }
+.device-status { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.btn-sm {
+  font-size: 12px; font-weight: 500; font-family: var(--sans);
+  border: 1px solid var(--green-dim); color: var(--green);
+  background: transparent; border-radius: 99px; padding: 6px 14px;
+  cursor: pointer; transition: background .2s; white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.btn-sm:hover { background: rgba(57,224,122,.08); }
+.btn-sm:disabled { opacity: .4; cursor: default; }
+
+/* Activity cards */
+.activity-card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-lg); padding: 16px; cursor: pointer;
+  transition: border-color .2s;
+}
+.activity-card:hover { border-color: rgba(255,255,255,.15); }
+.act-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; }
+.act-title { font-size: 14px; font-weight: 500; }
+.act-date  { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.act-badge { font-size: 10px; background: rgba(57,224,122,.1); color: var(--green); border-radius: 99px; padding: 3px 10px; font-weight: 500; letter-spacing: .04em; }
+.act-metrics { display: flex; gap: 20px; }
+.act-m .v { font-family: var(--mono); font-size: 16px; font-weight: 700; }
+.act-m .l { font-size: 10px; color: var(--muted); margin-top: 2px; text-transform: uppercase; letter-spacing: .05em; }
+
+/* ── RUN screen ──────────────────────────────────────────── */
+#screen-run { background: var(--bg); }
+
+#map-container {
+  position: relative; height: 54vw; max-height: 240px; flex-shrink: 0;
+  background: #0d1a10; overflow: hidden;
+}
+#map-canvas { width: 100%; height: 100%; }
+
+.live-pill {
+  position: absolute; top: 12px; left: 12px;
+  display: flex; align-items: center; gap: 6px;
+  background: var(--red); color: #fff;
+  font-size: 11px; font-weight: 700; letter-spacing: .08em;
+  padding: 5px 12px; border-radius: 99px;
+  text-transform: uppercase; opacity: 0; transition: opacity .4s;
+}
+.live-pill.visible { opacity: 1; }
+.live-blink { width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: blink 1s infinite; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.15} }
+
+.ble-status {
+  position: absolute; top: 12px; right: 12px;
+  font-size: 10px; color: var(--muted); background: rgba(0,0,0,.6);
+  padding: 4px 10px; border-radius: 99px; letter-spacing: .05em;
+}
+
+/* Metrics panel */
+.metrics-panel { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.metrics-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.metric-card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r); padding: 12px; text-align: center;
+}
+.metric-card.hi { background: rgba(57,224,122,.07); border-color: var(--green-dim); }
+.metric-card .mv { font-family: var(--mono); font-size: 18px; font-weight: 700; }
+.metric-card.hi .mv { color: var(--green); }
+.metric-card .ml { font-size: 10px; color: var(--muted); margin-top: 3px; text-transform: uppercase; letter-spacing: .06em; }
+
+/* Pace sparkline */
+.pace-chart-wrap {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r); padding: 12px;
+}
+.pace-chart-wrap .chart-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 8px; }
+#pace-svg { width: 100%; height: 48px; display: block; }
+
+/* BLE log */
+.ble-log {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r); padding: 10px 14px; font-family: var(--mono);
+  font-size: 10px; color: var(--muted); max-height: 72px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px;
+}
+
+/* Start/stop button */
+.run-btn {
+  margin: 4px 16px 20px; padding: 16px;
+  border: none; border-radius: var(--r-lg); font-size: 15px; font-weight: 500;
+  font-family: var(--sans); cursor: pointer; display: flex; align-items: center;
+  justify-content: center; gap: 10px; transition: background .2s, transform .1s;
+  -webkit-tap-highlight-color: transparent;
+}
+.run-btn:active { transform: scale(.97); }
+.run-btn.start { background: var(--green); color: #071209; }
+.run-btn.stop  { background: var(--red);   color: #fff; }
+
+/* ── HISTORY screen ──────────────────────────────────────── */
+#screen-hist { gap: 0; }
+.hist-header {
+  padding: 48px 20px 20px;
+  background: linear-gradient(180deg, #0f1a12 0%, var(--bg) 100%);
+  flex-shrink: 0;
+}
+.hist-header h2 { font-size: 24px; font-weight: 300; letter-spacing: -.02em; }
+.hist-header p  { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+.hist-summary {
+  display: flex; justify-content: space-around;
+  background: var(--card); border-bottom: 1px solid var(--border);
+  padding: 14px 20px;
+}
+.hs-item .sv { font-family: var(--mono); font-size: 18px; font-weight: 700; color: var(--green); }
+.hs-item .sl { font-size: 10px; color: var(--muted); margin-top: 3px; text-transform: uppercase; letter-spacing: .06em; }
+.hs-divider { width: 1px; background: var(--border); }
+
+.hist-list { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+
+.hist-item {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-lg); padding: 14px;
+  display: flex; align-items: center; gap: 14px; cursor: pointer;
+  transition: border-color .2s;
+}
+.hist-item:hover { border-color: rgba(255,255,255,.15); }
+.hist-icon {
+  width: 42px; height: 42px; border-radius: 50%;
+  background: rgba(57,224,122,.1); display: flex; align-items: center;
+  justify-content: center; flex-shrink: 0;
+}
+.hist-icon svg { width: 20px; height: 20px; stroke: var(--green); fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.hist-info { flex: 1; }
+.hist-info .hn { font-size: 14px; font-weight: 500; }
+.hist-info .hd { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.hist-right { text-align: right; }
+.hist-right .hdist { font-family: var(--mono); font-size: 15px; font-weight: 700; }
+.hist-right .hpace { font-size: 11px; color: var(--muted); margin-top: 3px; }
+
+/* ── BLE permission notice ───────────────────────────────── */
+#ble-notice {
+  display: none; position: absolute; inset: 0; background: rgba(0,0,0,.85);
+  align-items: center; justify-content: center; z-index: 99; padding: 32px;
+}
+#ble-notice.show { display: flex; }
+.notice-card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-lg); padding: 28px; text-align: center; max-width: 320px;
+}
+.notice-card h3 { font-size: 18px; font-weight: 500; margin-bottom: 10px; }
+.notice-card p  { font-size: 13px; color: var(--muted); line-height: 1.6; margin-bottom: 20px; }
+.notice-card .btn-main {
+  display: block; width: 100%; padding: 14px;
+  background: var(--green); color: #071209;
+  border: none; border-radius: var(--r); font-size: 14px;
+  font-weight: 700; font-family: var(--sans); cursor: pointer;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 3px; } ::-webkit-scrollbar-thumb { background: var(--border); }
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- Banner Bluefy (aparece só fora do Bluefy no iOS) -->
+  <div id="bluefy-banner" style="display:none; background:#1a1200; border-bottom:1px solid #f5c84230; padding:10px 16px; font-size:12px; color:#f5c842; text-align:center; line-height:1.5; flex-shrink:0;">
+    ⚠️ No iPhone, abra este app no <strong>Bluefy</strong> (App Store) para usar o Bluetooth com o Garmin.
+    <a href="https://apps.apple.com/app/bluefy-web-ble-browser/id1492822055" style="color:#f5c842; text-decoration:underline; margin-left:4px;">Baixar Bluefy →</a>
+  </div>
+
+  <div id="screens">
+
+    <!-- ── HOME ─────────────────────────────────────────────── -->
+    <div class="screen active" id="screen-home">
+      <div class="home-header">
+        <div class="greeting">Bom dia, corredor</div>
+        <h1>Run<span>Track</span></h1>
+        <div class="week-grid">
+          <div class="wstat"><div class="val" id="wk-dist">0</div><div class="lbl">km semana</div></div>
+          <div class="wstat"><div class="val" id="wk-runs">0</div><div class="lbl">treinos</div></div>
+          <div class="wstat"><div class="val" id="wk-time">0h</div><div class="lbl">tempo</div></div>
+        </div>
+      </div>
+      <div class="home-body">
+        <div>
+          <div class="section-label">Dispositivo Garmin</div>
+          <div class="device-card">
+            <div class="device-dot" id="home-dot"></div>
+            <div class="device-info">
+              <div class="device-name" id="home-device-name">Nenhum dispositivo</div>
+              <div class="device-status" id="home-device-status">Conecte via Bluetooth</div>
+            </div>
+            <button class="btn-sm" id="home-connect-btn" onclick="goToRun()">Conectar</button>
+          </div>
+        </div>
+        <div>
+          <div class="section-label">Últimas atividades</div>
+          <div id="home-activities" style="display:flex;flex-direction:column;gap:10px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── RUN ──────────────────────────────────────────────── -->
+    <div class="screen" id="screen-run">
+      <div id="map-container">
+        <canvas id="map-canvas"></canvas>
+        <div class="live-pill" id="live-pill"><div class="live-blink"></div>Ao vivo</div>
+        <div class="ble-status" id="ble-status">BLE desconectado</div>
+      </div>
+      <div class="metrics-panel">
+        <div class="metrics-row">
+          <div class="metric-card hi"><div class="mv" id="m-pace">--'--"</div><div class="ml">Pace</div></div>
+          <div class="metric-card"><div class="mv" id="m-dist">0.00</div><div class="ml">km</div></div>
+          <div class="metric-card"><div class="mv" id="m-time">00:00</div><div class="ml">Tempo</div></div>
+        </div>
+        <div class="metrics-row">
+          <div class="metric-card"><div class="mv" id="m-bpm">--</div><div class="ml">bpm</div></div>
+          <div class="metric-card"><div class="mv" id="m-cal">0</div><div class="ml">kcal</div></div>
+          <div class="metric-card"><div class="mv" id="m-elev">0m</div><div class="ml">Ganho</div></div>
+        </div>
+        <div class="pace-chart-wrap">
+          <div class="chart-label">Pace por km</div>
+          <svg id="pace-svg" viewBox="0 0 340 48" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="pg" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#39e07a" stop-opacity="0.25"/>
+                <stop offset="100%" stop-color="#39e07a" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <polygon id="pace-fill" points="0,48 340,48" fill="url(#pg)"/>
+            <polyline id="pace-line" points="" fill="none" stroke="#39e07a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="ble-log" id="ble-log">
+          <span style="color:#39e07a">▸ RunTrack pronto. Conecte o Garmin para iniciar.</span>
+        </div>
+      </div>
+      <button class="run-btn start" id="run-btn" onclick="toggleRun()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+        Iniciar corrida
+      </button>
+    </div>
+
+    <!-- ── HISTORY ───────────────────────────────────────────── -->
+    <div class="screen" id="screen-hist">
+      <div class="hist-header">
+        <h2>Histórico</h2>
+        <p id="hist-month">Junho 2026</p>
+      </div>
+      <div class="hist-summary">
+        <div class="hs-item"><div class="sv" id="hs-dist">0</div><div class="sl">km total</div></div>
+        <div class="hs-divider"></div>
+        <div class="hs-item"><div class="sv" id="hs-count">0</div><div class="sl">atividades</div></div>
+        <div class="hs-divider"></div>
+        <div class="hs-item"><div class="sv" id="hs-pace">--'--"</div><div class="sl">pace médio</div></div>
+      </div>
+      <div class="hist-list" id="hist-list"></div>
+    </div>
+
+  </div><!-- /screens -->
+
+  <!-- Nav -->
+  <nav>
+    <button class="nav-btn active" id="nav-home" onclick="switchTab('home')">
+      <svg viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      Início
+    </button>
+    <button class="nav-btn" id="nav-run" onclick="switchTab('run')">
+      <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+      Correr
+    </button>
+    <button class="nav-btn" id="nav-hist" onclick="switchTab('hist')">
+      <svg viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+      Histórico
+    </button>
+  </nav>
+
+  <!-- BLE notice overlay -->
+  <div id="ble-notice">
+    <div class="notice-card">
+      <h3>Bluetooth necessário</h3>
+      <p>Seu navegador não suporta Web Bluetooth API ou o acesso foi negado.<br><br>Use <strong>Chrome ou Edge</strong> no Android ou desktop. No iOS, não é suportado pelo Safari.</p>
+      <button class="btn-main" onclick="document.getElementById('ble-notice').classList.remove('show')">Entendi</button>
+    </div>
+  </div>
+</div><!-- /app -->
+
+<script>
+// ═══════════════════════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════════════════════
+const state = {
+  // BLE
+  bleDevice:      null,
+  bleServer:      null,
+  bleChar:        null,
+  bleConnected:   false,
+  deviceName:     'Garmin',
+
+  // Run
+  running:        false,
+  startTime:      null,
+  timerInterval:  null,
+  elapsedSec:     0,
+
+  // Métricas atuais
+  bpm:            0,
+  paceSecKm:      0,
+  distanceM:      0,
+  calories:       0,
+  elevGain:       0,
+  lat:            0,
+  lng:            0,
+
+  // Rota
+  coords:         [],
+  paceHistory:    [],   // pace por km completo
+  kmPaceBuffer:   [],   // coords do km atual
+
+  // Histórico
+  activities:     JSON.parse(localStorage.getItem('rt_activities') || '[]'),
+};
+
+// ═══════════════════════════════════════════════════════════════════
+// GARMIN BLE — UUIDs
+// O app Monkey C precisa expor um GATT Service custom com estes UUIDs.
+// O relógio usa BLE GATT Server para expor dados; o navegador lê via
+// characteristic notifications.
+// ═══════════════════════════════════════════════════════════════════
+const GATT = {
+  // Serviço customizado RunTrack (defina o mesmo no Monkey C)
+  SERVICE:      '0000abcd-0000-1000-8000-00805f9b34fb',
+  // Characteristic que o relógio notifica com JSON de dados ao vivo
+  LIVE_DATA:    '0000abce-0000-1000-8000-00805f9b34fb',
+  // Characteristic para enviar comandos ao relógio (start/stop)
+  COMMAND:      '0000abcf-0000-1000-8000-00805f9b34fb',
+
+  // Serviços padrão Bluetooth SIG (leitura direta, sem app CIQ)
+  HEART_RATE:   '0000180d-0000-1000-8000-00805f9b34fb',
+  HR_MEASURE:   '00002a37-0000-1000-8000-00805f9b34fb',
+  RUNNING_SPD:  '00001814-0000-1000-8000-00805f9b34fb',
+  RSC_MEASURE:  '00002a53-0000-1000-8000-00805f9b34fb',
+};
+
+// ═══════════════════════════════════════════════════════════════════
+// BLE CONNECT
+// ═══════════════════════════════════════════════════════════════════
+async function connectBLE() {
+  if (!navigator.bluetooth) {
+    document.getElementById('ble-notice').classList.add('show');
+    return;
+  }
+
+  bleLog('Procurando dispositivos Garmin…');
+  try {
+    const device = await navigator.bluetooth.requestDevice({
+      // Aceita qualquer dispositivo Garmin (filtra por nome)
+      filters: [
+        { namePrefix: 'Garmin' },
+        { namePrefix: 'FR' },
+        { namePrefix: 'Fenix' },
+        { namePrefix: 'Forerunner' },
+      ],
+      optionalServices: [
+        GATT.SERVICE,
+        GATT.HEART_RATE,
+        GATT.RUNNING_SPD,
+        // Serviços padrão adicionais
+        '0000180a-0000-1000-8000-00805f9b34fb', // Device Info
+        'battery_service',
+      ],
+    });
+
+    state.bleDevice = device;
+    state.deviceName = device.name || 'Garmin';
+    bleLog('Dispositivo: ' + device.name);
+
+    device.addEventListener('gattserverdisconnected', onBLEDisconnected);
+
+    bleLog('Conectando ao GATT…');
+    const server = await device.gatt.connect();
+    state.bleServer = server;
+
+    bleLog('Conectado! Buscando serviços…');
+    await setupServices(server);
+
+    setBLEConnected(true);
+
+  } catch (e) {
+    if (e.name === 'NotFoundError') {
+      bleLog('Nenhum dispositivo selecionado.');
+    } else if (e.name === 'SecurityError') {
+      document.getElementById('ble-notice').classList.add('show');
+    } else {
+      bleLog('Erro: ' + e.message);
+    }
+    setBLEConnected(false);
+  }
+}
+
+async function setupServices(server) {
+  // Tenta serviço customizado RunTrack primeiro
+  try {
+    const svc   = await server.getPrimaryService(GATT.SERVICE);
+    const liveC = await svc.getCharacteristic(GATT.LIVE_DATA);
+    await liveC.startNotifications();
+    liveC.addEventListener('characteristicvaluechanged', onLiveData);
+    bleLog('✓ Serviço RunTrack (JSON) ativo');
+
+    try {
+      state.bleChar = await svc.getCharacteristic(GATT.COMMAND);
+      bleLog('✓ Canal de comando pronto');
+    } catch (_) {}
+    return;
+  } catch (_) {
+    bleLog('Serviço RunTrack não encontrado — usando perfis BLE padrão');
+  }
+
+  // Fallback: Heart Rate padrão BLE SIG
+  try {
+    const hrSvc = await server.getPrimaryService(GATT.HEART_RATE);
+    const hrC   = await hrSvc.getCharacteristic(GATT.HR_MEASURE);
+    await hrC.startNotifications();
+    hrC.addEventListener('characteristicvaluechanged', onHRData);
+    bleLog('✓ Heart Rate Monitor ativo');
+  } catch (_) { bleLog('HR padrão não disponível'); }
+
+  // Fallback: Running Speed & Cadence
+  try {
+    const rscSvc = await server.getPrimaryService(GATT.RUNNING_SPD);
+    const rscC   = await rscSvc.getCharacteristic(GATT.RSC_MEASURE);
+    await rscC.startNotifications();
+    rscC.addEventListener('characteristicvaluechanged', onRSCData);
+    bleLog('✓ Running Speed & Cadence ativo');
+  } catch (_) { bleLog('RSC não disponível'); }
+}
+
+// ── Parsers de dados BLE ──────────────────────────────────────────
+
+// Serviço customizado (JSON enviado pelo app Monkey C)
+function onLiveData(event) {
+  const dv   = event.target.value;
+  const text = new TextDecoder().decode(dv);
+  try {
+    const d = JSON.parse(text);
+    if (d.bpm   != null) updateBPM(d.bpm);
+    if (d.pace  != null) updatePace(d.pace);
+    if (d.distM != null) updateDist(d.distM);
+    if (d.cal   != null) { state.calories = d.cal; document.getElementById('m-cal').textContent = Math.round(d.cal); }
+    if (d.lat   != null && d.lng != null) updateGPS(d.lat, d.lng);
+  } catch (_) {}
+}
+
+// Heart Rate BLE SIG (0x2A37)
+function onHRData(event) {
+  const dv    = event.target.value;
+  const flags = dv.getUint8(0);
+  const bpm   = (flags & 0x01) ? dv.getUint16(1, true) : dv.getUint8(1);
+  updateBPM(bpm);
+}
+
+// Running Speed & Cadence (0x2A53)
+function onRSCData(event) {
+  const dv       = event.target.value;
+  const flags    = dv.getUint8(0);
+  const speedRaw = dv.getUint16(1, true);       // m/s × 256
+  const speedMs  = speedRaw / 256;
+  if (speedMs > 0.3) {
+    const paceSecKm = 1000 / speedMs;
+    updatePace(paceSecKm);
+    // Distância acumulada se disponível (bit 1)
+    if (flags & 0x02) {
+      const distRaw = dv.getUint32(4, true);    // m × 10
+      updateDist(distRaw / 10);
+    }
+  }
+}
+
+function onBLEDisconnected() {
+  bleLog('Conexão BLE perdida');
+  setBLEConnected(false);
+  // Tenta reconectar automaticamente
+  if (state.running) {
+    setTimeout(() => {
+      if (state.bleDevice && !state.bleConnected) {
+        bleLog('Reconectando…');
+        state.bleDevice.gatt.connect()
+          .then(s => { state.bleServer = s; setupServices(s); setBLEConnected(true); })
+          .catch(() => bleLog('Reconexão falhou'));
+      }
+    }, 3000);
+  }
+}
+
+// ── Enviar comando ao relógio (via característica de escrita) ──────
+async function sendCommand(cmd) {
+  if (!state.bleChar) return;
+  try {
+    const enc = new TextEncoder().encode(JSON.stringify(cmd));
+    await state.bleChar.writeValue(enc);
+  } catch (e) { bleLog('Erro ao enviar comando: ' + e.message); }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// UPDATE MÉTRICAS
+// ═══════════════════════════════════════════════════════════════════
+function updateBPM(bpm) {
+  state.bpm = bpm;
+  document.getElementById('m-bpm').textContent = bpm;
+}
+
+function updatePace(secKm) {
+  state.paceSecKm = secKm;
+  document.getElementById('m-pace').textContent = fmtPace(secKm);
+  state.paceHistory.push(secKm);
+  drawPaceChart();
+}
+
+function updateDist(meters) {
+  state.distanceM = meters;
+  document.getElementById('m-dist').textContent = (meters / 1000).toFixed(2);
+}
+
+function updateGPS(lat, lng) {
+  state.lat = lat; state.lng = lng;
+  if (state.running) {
+    state.coords.push({ lat, lng });
+    drawMap();
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// TIMER
+// ═══════════════════════════════════════════════════════════════════
+function startTimer() {
+  state.startTime = Date.now() - state.elapsedSec * 1000;
+  state.timerInterval = setInterval(() => {
+    state.elapsedSec = Math.floor((Date.now() - state.startTime) / 1000);
+    document.getElementById('m-time').textContent = fmtTime(state.elapsedSec);
+    // Estimativa de calorias sem sensor (MET ≈ 10 para corrida moderada, 70 kg)
+    if (state.calories === 0 && state.distanceM > 0) {
+      const kcal = (state.distanceM / 1000) * 70 * 1.05;
+      document.getElementById('m-cal').textContent = Math.round(kcal);
+    }
+  }, 1000);
+}
+
+function stopTimer() {
+  clearInterval(state.timerInterval);
+  state.timerInterval = null;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// RUN TOGGLE
+// ═══════════════════════════════════════════════════════════════════
+async function toggleRun() {
+  if (!state.running) {
+    // Iniciar
+    if (!state.bleConnected) {
+      bleLog('Conectando ao Garmin primeiro…');
+      await connectBLE();
+      if (!state.bleConnected) return;
+    }
+    state.running    = true;
+    state.elapsedSec = 0;
+    state.coords     = [];
+    state.paceHistory= [];
+    state.distanceM  = 0;
+    state.calories   = 0;
+    document.getElementById('live-pill').classList.add('visible');
+    document.getElementById('run-btn').className = 'run-btn stop';
+    document.getElementById('run-btn').innerHTML =
+      '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>Finalizar treino';
+    startTimer();
+    bleLog('▶ Corrida iniciada');
+    sendCommand({ command: 'START_RUN' });
+    drawMap();
+  } else {
+    // Finalizar
+    state.running = false;
+    stopTimer();
+    document.getElementById('live-pill').classList.remove('visible');
+    document.getElementById('run-btn').className = 'run-btn start';
+    document.getElementById('run-btn').innerHTML =
+      '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>Iniciar corrida';
+    sendCommand({ command: 'FINISH_RUN' });
+    saveActivity();
+    bleLog('⏹ Atividade salva');
+  }
+}
+
+function saveActivity() {
+  const kcal = state.calories || Math.round((state.distanceM / 1000) * 70 * 1.05);
+  const activity = {
+    id:          Date.now(),
+    date:        new Date().toISOString(),
+    name:        'Corrida',
+    distanceM:   state.distanceM,
+    durationSec: state.elapsedSec,
+    avgPaceSec:  state.distanceM > 0 ? (state.elapsedSec / (state.distanceM / 1000)) : 0,
+    maxBpm:      state.bpm,
+    calories:    kcal,
+    coords:      [...state.coords],
+    device:      state.deviceName,
+  };
+  state.activities.unshift(activity);
+  localStorage.setItem('rt_activities', JSON.stringify(state.activities));
+  updateHomeStats();
+  renderHistList();
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// MAP (canvas)
+// ═══════════════════════════════════════════════════════════════════
+function drawMap() {
+  const canvas = document.getElementById('map-canvas');
+  const ctx    = canvas.getContext('2d');
+  const W      = canvas.offsetWidth;
+  const H      = canvas.offsetHeight;
+  canvas.width  = W * devicePixelRatio;
+  canvas.height = H * devicePixelRatio;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+
+  // Background tipo mapa escuro
+  ctx.fillStyle = '#0d1a10';
+  ctx.fillRect(0, 0, W, H);
+
+  // Grade de ruas simulada
+  ctx.strokeStyle = 'rgba(255,255,255,.04)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+  const coords = state.coords;
+  if (coords.length < 2) {
+    // Pulse de localização central
+    const cx = W / 2, cy = H / 2;
+    ctx.beginPath(); ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(57,224,122,.08)'; ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.fillStyle = '#39e07a'; ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.3)';
+    ctx.font = '11px DM Sans, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Aguardando GPS…', cx, cy + 28);
+    return;
+  }
+
+  // Projeção simples lat/lng → pixel
+  const lats = coords.map(c => c.lat);
+  const lngs = coords.map(c => c.lng);
+  const minLat = Math.min(...lats), maxLat = Math.max(...lats);
+  const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
+  const pad = 32;
+  const scaleX = (W - pad * 2) / (maxLng - minLng || 0.001);
+  const scaleY = (H - pad * 2) / (maxLat - minLat || 0.001);
+  const sc = Math.min(scaleX, scaleY);
+  const offsX = (W - (maxLng - minLng) * sc) / 2;
+  const offsY = (H - (maxLat - minLat) * sc) / 2;
+  const toX = lng => offsX + (lng - minLng) * sc;
+  const toY = lat => H - offsY - (lat - minLat) * sc;
+
+  // Rota
+  ctx.beginPath();
+  ctx.moveTo(toX(coords[0].lng), toY(coords[0].lat));
+  for (let i = 1; i < coords.length; i++) {
+    ctx.lineTo(toX(coords[i].lng), toY(coords[i].lat));
+  }
+  ctx.strokeStyle = '#39e07a'; ctx.lineWidth = 3.5;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.stroke();
+
+  // Ponto inicial
+  const sx = toX(coords[0].lng), sy = toY(coords[0].lat);
+  ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+  ctx.fillStyle = '#085041'; ctx.fill();
+  ctx.beginPath(); ctx.arc(sx, sy, 3, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff'; ctx.fill();
+
+  // Ponto atual
+  const last = coords[coords.length - 1];
+  const cx = toX(last.lng), cy = toY(last.lat);
+  ctx.beginPath(); ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(57,224,122,.15)'; ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+  ctx.fillStyle = '#39e07a'; ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff'; ctx.fill();
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// PACE CHART
+// ═══════════════════════════════════════════════════════════════════
+function drawPaceChart() {
+  const hist = state.paceHistory.slice(-40);
+  if (hist.length < 2) return;
+  const W = 340, H = 48;
+  const mn = Math.min(...hist) * .95;
+  const mx = Math.max(...hist) * 1.05;
+  const toX = i  => (i / (hist.length - 1)) * W;
+  const toY = v  => H - ((v - mn) / (mx - mn || 1)) * (H - 4) - 2;
+  const pts = hist.map((v, i) => toX(i) + ',' + toY(v)).join(' ');
+  const poly = 'M ' + hist.map((v, i) => toX(i) + ' ' + toY(v)).join(' L ');
+  document.getElementById('pace-line').setAttribute('points', pts);
+  document.getElementById('pace-fill').setAttribute('points',
+    '0,' + H + ' ' + pts + ' ' + toX(hist.length - 1) + ',' + H);
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// BLE LOG
+// ═══════════════════════════════════════════════════════════════════
+function bleLog(msg) {
+  const log = document.getElementById('ble-log');
+  const el  = document.createElement('span');
+  el.textContent = msg;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+}
+
+function setBLEConnected(ok) {
+  state.bleConnected = ok;
+  document.getElementById('ble-status').textContent =
+    ok ? '● BLE conectado — ' + state.deviceName : 'BLE desconectado';
+  document.getElementById('ble-status').style.color = ok ? '#39e07a' : '';
+
+  // Atualiza Home
+  document.getElementById('home-dot').classList.toggle('connected', ok);
+  document.getElementById('home-device-name').textContent =
+    ok ? state.deviceName : 'Nenhum dispositivo';
+  document.getElementById('home-device-status').textContent =
+    ok ? 'Conectado via Bluetooth' : 'Conecte via Bluetooth';
+  document.getElementById('home-connect-btn').textContent =
+    ok ? 'Sincronizado' : 'Conectar';
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// HISTORY
+// ═══════════════════════════════════════════════════════════════════
+function renderHistList() {
+  const acts = state.activities;
+  const list = document.getElementById('hist-list');
+  if (acts.length === 0) {
+    list.innerHTML = '<p style="color:var(--muted);font-size:13px;text-align:center;padding:32px 0">Nenhuma atividade ainda.<br>Complete sua primeira corrida!</p>';
+    return;
+  }
+  list.innerHTML = acts.map(a => {
+    const date    = new Date(a.date);
+    const dateStr = date.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' });
+    const timeStr = date.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    return `
+      <div class="hist-item">
+        <div class="hist-icon">
+          <svg viewBox="0 0 24 24"><path d="M13 4a4 4 0 100 8 4 4 0 000-8z"/><path d="M6.5 20l2-4.5 2.5 2.5 2-3.5 4 5.5H6.5z"/></svg>
+        </div>
+        <div class="hist-info">
+          <div class="hn">${a.name}</div>
+          <div class="hd">${dateStr} · ${timeStr} · ${a.device || 'Garmin'}</div>
+        </div>
+        <div class="hist-right">
+          <div class="hdist">${(a.distanceM / 1000).toFixed(2)} km</div>
+          <div class="hpace">${fmtPace(a.avgPaceSec)} /km</div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function updateHomeStats() {
+  const now   = new Date();
+  const wkStart = new Date(now); wkStart.setDate(now.getDate() - now.getDay());
+  wkStart.setHours(0, 0, 0, 0);
+  const thisWeek = state.activities.filter(a => new Date(a.date) >= wkStart);
+  const totalKm  = thisWeek.reduce((s, a) => s + a.distanceM / 1000, 0);
+  const totalSec = thisWeek.reduce((s, a) => s + a.durationSec, 0);
+
+  document.getElementById('wk-dist').textContent  = totalKm.toFixed(1);
+  document.getElementById('wk-runs').textContent  = thisWeek.length;
+  document.getElementById('wk-time').textContent  = totalSec >= 3600
+    ? (totalSec / 3600).toFixed(1) + 'h'
+    : Math.round(totalSec / 60) + 'm';
+
+  // Histórico summary
+  const allKm  = state.activities.reduce((s, a) => s + a.distanceM / 1000, 0);
+  const allSec = state.activities.reduce((s, a) => s + a.durationSec, 0);
+  const allDist = state.activities.reduce((s, a) => s + a.distanceM, 0);
+  document.getElementById('hs-dist').textContent  = allKm.toFixed(1);
+  document.getElementById('hs-count').textContent = state.activities.length;
+  document.getElementById('hs-pace').textContent  = allDist > 0
+    ? fmtPace(allSec / (allDist / 1000)) : "--'--\"";
+
+  // Atividades recentes na Home
+  renderHomeActivities();
+}
+
+function renderHomeActivities() {
+  const container = document.getElementById('home-activities');
+  const recent    = state.activities.slice(0, 3);
+  if (recent.length === 0) {
+    container.innerHTML = '<p style="color:var(--muted);font-size:13px">Nenhuma atividade ainda.</p>';
+    return;
+  }
+  container.innerHTML = recent.map(a => {
+    const date    = new Date(a.date);
+    const dateStr = date.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return `
+      <div class="activity-card">
+        <div class="act-top">
+          <div>
+            <div class="act-title">${a.name}</div>
+            <div class="act-date">${dateStr}</div>
+          </div>
+          <span class="act-badge">${a.distanceM >= 10000 ? 'Long run' : a.distanceM >= 5000 ? 'Moderado' : 'Treino leve'}</span>
+        </div>
+        <div class="act-metrics">
+          <div class="act-m"><div class="v">${(a.distanceM/1000).toFixed(2)}</div><div class="l">km</div></div>
+          <div class="act-m"><div class="v">${fmtPace(a.avgPaceSec)}</div><div class="l">pace</div></div>
+          <div class="act-m"><div class="v">${fmtTime(a.durationSec)}</div><div class="l">tempo</div></div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// NAV
+// ═══════════════════════════════════════════════════════════════════
+function switchTab(tab) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('screen-' + tab).classList.add('active');
+  document.getElementById('nav-' + tab).classList.add('active');
+  if (tab === 'run') drawMap();
+}
+
+function goToRun() { switchTab('run'); }
+
+// ═══════════════════════════════════════════════════════════════════
+// FORMAT HELPERS
+// ═══════════════════════════════════════════════════════════════════
+function fmtPace(secKm) {
+  if (!secKm || secKm <= 0) return "--'--\"";
+  const m = Math.floor(secKm / 60);
+  const s = Math.floor(secKm % 60);
+  return m + "'" + String(s).padStart(2, '0') + '"';
+}
+function fmtTime(sec) {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const mm = String(m).padStart(2, '0');
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? h + ':' + mm + ':' + ss : mm + ':' + ss;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════════════════
+function init() {
+  // Detecta iOS sem Web Bluetooth (Safari/Chrome nativo — não é Bluefy)
+  const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent);
+  const hasBLE = !!navigator.bluetooth;
+  if (isIOS && !hasBLE) {
+    document.getElementById('bluefy-banner').style.display = 'block';
+  }
+
+  updateHomeStats();
+  renderHistList();
+  drawMap();
+
+  // Resize do canvas quando a tela muda
+  window.addEventListener('resize', () => {
+    if (document.getElementById('screen-run').classList.contains('active')) drawMap();
+  });
+
+  // Mês atual no histórico
+  document.getElementById('hist-month').textContent =
+    new Date().toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+}
+
+init();
+</script>
+</body>
+</html>
